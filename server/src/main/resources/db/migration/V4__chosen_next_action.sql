@@ -1,0 +1,1 @@
+ALTER TABLE task ADD COLUMN next_item INTEGER REFERENCES item(id);
