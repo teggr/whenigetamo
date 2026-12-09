@@ -1,4 +1,4 @@
-# fmy.life
+# whenigetamo
 
 ## Run the local pilot
 
@@ -86,7 +86,7 @@ The same service is recognisably annual. A repeat arrow and frequency beside the
 
 ### Keep the navigation proportionate to one main view
 
-The name changed from Daybook to **fmy.life**. The requested mark starts as a single line, splits into five paths and rejoins at the right. The header and content share their outer edges. Search sits next to **Add task** on the right, keeping the two ways into a task close together: find one that already exists or capture a new one.
+The app is named **whenigetamo**. The requested mark starts as a single line, splits into five paths and rejoins at the right. The header and content share their outer edges. Search sits next to **Add task** on the right, keeping the two ways into a task close together: find one that already exists or capture a new one.
 
 Several details were tried and then removed. “My tasks” moved from a large heading into a navigation pill before the pill itself was removed. The “By attention needed” caption also went. The final front page gives that space to the calendar and the first decision. Task details still provide a direct route back to the list.
 

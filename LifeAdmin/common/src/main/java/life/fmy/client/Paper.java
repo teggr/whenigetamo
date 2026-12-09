@@ -175,7 +175,7 @@ final class Paper {
       mark.add(image);
     } catch (java.io.IOException ignored) {
     }
-    mark.add(label("fmy.life", 30, true, true, INK));
+    mark.add(label("whenigetamo", 30, true, true, INK));
     Container top = col();
     fill(top, HEADER);
     if (compact() && tools != null) tools.getAllStyles().setMarginTop(px(7));

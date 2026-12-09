@@ -50,7 +50,7 @@ public class LifeAdmin extends Lifecycle {
 
   public void runApp() {
     origin = getProperty("browser.window.location.origin", "http://127.0.0.1:8187");
-    Form loading = new Form("fmy.life", BoxLayout.y());
+    Form loading = new Form("whenigetamo", BoxLayout.y());
     loading.add(new Label("Opening tasks…"));
     loading.show();
     callSerially(this::startSession);
@@ -83,7 +83,7 @@ public class LifeAdmin extends Lifecycle {
     NetworkManager.getInstance().addToQueueAndWait(r);
     int code = r.getResponseCode();
     if (code == 401 || code == 403) {
-      Form f = new Form("fmy.life", BoxLayout.y());
+      Form f = new Form("whenigetamo", BoxLayout.y());
       f.add(paragraph("Sign in to open your private tasks."));
       f.add(button("Sign in", () -> execute(origin + "/login")));
       f.add(button("Reconnect", this::startSession));

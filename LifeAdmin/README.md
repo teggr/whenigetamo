@@ -1,4 +1,4 @@
-# Codename One Project
+# whenigetamo client
 
 This is a Maven project for a Codename One app. The app lives in `common/`, and every platform is built from it: there is no per-platform module until you add one.
 You can write the app in Java and/or Kotlin, and build for Android, iOS, desktop, and web.
