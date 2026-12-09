@@ -1,0 +1,19 @@
+:root {
+  --cn1-splash-background: #f7f6f0;
+  --cn1-splash-text: #53665a;
+  --cn1-splash-accent: #254b38;
+}
+
+/* The browser client paints each control underneath a transparent accessibility
+   tree. Reveal the keyboard outline while keeping the duplicate text hidden. */
+#cn1-accessibility-tree [data-cn1-accessibility-id]:has(:focus-visible),
+#cn1-accessibility-tree [data-cn1-accessibility-id]:focus-visible {
+  opacity: 1 !important;
+  color: transparent;
+}
+#cn1-accessibility-tree [data-cn1-accessibility-id]:focus-visible {
+  outline: 3px solid #254b38;
+  outline-offset: -3px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 5px #fffefa;
+}

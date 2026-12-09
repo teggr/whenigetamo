@@ -40,17 +40,8 @@ public class Documents {
     var t = tasks.task(id);
     String path = "/documents/" + id;
     boolean open = "open".equals(t.get("state"));
-    var html =
-        new StringBuilder(
-            "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,"
-                + " initial-scale=1'><title>Task"
-                + " documents</title><style>body{max-width:48rem;margin:2rem auto;padding:0"
-                + " 1rem;font:1rem/1.5"
-                + " system-ui;color:#153d2c}textarea{width:100%}form,details{margin:1rem"
-                + " 0}button,input{padding:.5rem}pre{white-space:pre-wrap}</style><a href='/'>Back"
-                + " to tasks</a><h1>"
-                + esc(t.get("goal"))
-                + "</h1>");
+    var html = PilotPage.start("Documents and excerpts", true);
+    html.append("<h1>Documents and excerpts</h1><p>").append(esc(t.get("original"))).append("</p>");
     if (open)
       html.append(
           "<form method='post' enctype='multipart/form-data' action='"
@@ -60,13 +51,15 @@ public class Documents {
               + "<label>Original PDF (up to 8 MB) <input required type=file"
               + " accept='application/pdf' name=file></label><button>Save"
               + " privately</button></form>");
-    for (var e :
+    var documents =
         tasks
             .jdbc()
             .queryForList(
                 "select id,filename,text from evidence where task=? and file is not null order by"
                     + " id",
-                id)) {
+                id);
+    if (documents.isEmpty()) html.append("<p class=empty>No documents attached yet.</p>");
+    for (var e : documents) {
       String base = path + "/" + e.get("id");
       html.append(
           "<h2>"
@@ -87,7 +80,7 @@ public class Documents {
                 + " name=priv value=true>Keep excerpt private from AI</label> <button>Save"
                 + " excerpt</button></form>");
     }
-    return html.toString();
+    return PilotPage.finish(html);
   }
 
   void check(long id, int rev) {

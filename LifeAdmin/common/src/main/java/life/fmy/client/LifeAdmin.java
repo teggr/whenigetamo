@@ -3,6 +3,7 @@ package life.fmy.client;
 import static com.codename1.ui.CN.*;
 import static life.fmy.client.Paper.*;
 
+import com.codename1.components.SpanLabel;
 import com.codename1.io.*;
 import com.codename1.processing.Result;
 import com.codename1.system.Lifecycle;
@@ -33,25 +34,12 @@ public class LifeAdmin extends Lifecycle {
     return (java.util.List<Map>) m.get(k);
   }
 
-  private static Button button(String label, Runnable run) {
-    Button b = new Button(label);
-    b.addActionListener(e -> run.run());
-    return b;
-  }
-
-  private static TextArea paragraph(String text) {
-    TextArea a = new TextArea(text);
-    a.setEditable(false);
-    a.setGrowByContent(true);
-    a.setFocusable(false);
-    a.setUIID("Paragraph");
-    return a;
-  }
-
   public void runApp() {
     origin = getProperty("browser.window.location.origin", "http://127.0.0.1:8187");
-    Form loading = new Form("whenigetamo", BoxLayout.y());
-    loading.add(new Label("Opening tasks…"));
+    Form loading = screen();
+    Container message = sheet(body(loading, null));
+    pad(message, 20, 20, 16);
+    message.add(wrap("Opening tasks…", 16, false, false, MUTED));
     loading.show();
     callSerially(this::startSession);
   }
@@ -83,10 +71,14 @@ public class LifeAdmin extends Lifecycle {
     NetworkManager.getInstance().addToQueueAndWait(r);
     int code = r.getResponseCode();
     if (code == 401 || code == 403) {
-      Form f = new Form("whenigetamo", BoxLayout.y());
-      f.add(paragraph("Sign in to open your private tasks."));
-      f.add(button("Sign in", () -> execute(origin + "/login")));
-      f.add(button("Reconnect", this::startSession));
+      Form f = screen();
+      Container message = sheet(body(f, null));
+      pad(message, 20, 20, 16);
+      message.add(wrap("Sign in to open your private tasks.", 22, false, true, INK));
+      message.add(
+          spaced(
+              control("Sign in", true, () -> execute(origin + "/login")),
+              control("Reconnect", false, this::startSession)));
       f.show();
       return null;
     }
@@ -155,10 +147,11 @@ public class LifeAdmin extends Lifecycle {
     Form f = screen();
     TextField query = new TextField(search, "Find a task…");
     field(query);
-    query.setPreferredW(
-        compact() ? Math.max(px(110), getDisplayWidth() - 2 * inset() - px(122)) : px(260));
-    Container tools =
-        spaced(query, control("+ Add task", true, () -> editor(feed, "capture", null)));
+    query.setAccessibilityText("Find a task");
+    query.setPreferredW(px(260));
+    Button capture = control("+ Add task", true, () -> editor(feed, "capture", null));
+    query.getAllStyles().setMarginRight(px(6));
+    Container tools = compact() ? split(query, capture) : bar(query, capture);
     Container body = body(f, tools), paper = sheet(body);
     Container calendar = col();
     pad(calendar, 12, 12, compact() ? 8 : 18);
@@ -184,6 +177,8 @@ public class LifeAdmin extends Lifecycle {
                   offset++;
                   home();
                 }));
+    nav.getComponentAt(0).setAccessibilityText("Previous month");
+    nav.getComponentAt(2).setAccessibilityText("Next month");
     calendar.add(split(legend, nav));
     String today = str(feed, "today");
     Container pair = new Container(new GridLayout(1, 2));
@@ -534,6 +529,8 @@ public class LifeAdmin extends Lifecycle {
                 false,
                 MUTED));
     } else if (tab.equals("Attachments")) {
+      if (rows(task, "evidence").isEmpty())
+        section.add(wrap("No attachments yet.", 15, false, false, MUTED));
       for (Map e : rows(task, "evidence")) {
         section.add(
             wrap(
@@ -627,7 +624,7 @@ public class LifeAdmin extends Lifecycle {
     if (!str(task, "deadline").isEmpty())
       section.add(
           label("External deadline · " + dayLabel(str(task, "deadline")), 14, true, false, GREEN));
-    Label steps = label("Steps", 18, true, false, INK);
+    Label steps = label("Steps", 21, false, true, INK);
     pad(steps, 20, 10, 0);
     section.add(steps);
     for (Map i : rows(task, "items")) {
@@ -644,7 +641,10 @@ public class LifeAdmin extends Lifecycle {
           split(
               text,
               forms.containsKey(cmd)
-                  ? bar(mini("Complete", () -> editor(task, cmd, task)))
+                  ? bar(
+                      mini(
+                          str(i, "owner").isEmpty() ? "Complete action" : "Reply received",
+                          () -> editor(task, cmd, task)))
                   : bar());
       pad(row, 10, 10, 0);
       section.add(row);
@@ -718,6 +718,9 @@ public class LifeAdmin extends Lifecycle {
       edit.add(control);
       control.getAllStyles().setMarginBottom(px(12));
     }
+    SpanLabel validation = wrap("", 15, true, false, INK);
+    validation.setHidden(true);
+    edit.add(validation);
     String[] lastBody = {null}, key = {null};
     edit.add(
         bar(
@@ -738,7 +741,11 @@ public class LifeAdmin extends Lifecycle {
                     String name = str(field, "name");
                     if ("true".equalsIgnoreCase(str(field, "required"))
                         && values.get(name).trim().isEmpty()) {
-                      Dialog.show("Missing detail", str(field, "prompt"), "OK", null);
+                      validation.setText(
+                          "Please enter a value for “" + str(field, "prompt") + "”.");
+                      validation.setHidden(false);
+                      inputs.get(name).requestFocus();
+                      edit.revalidate();
                       return;
                     }
                   }

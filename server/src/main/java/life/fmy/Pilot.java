@@ -23,8 +23,17 @@ public class Pilot {
 
   @Bean
   SecurityFilterChain security(HttpSecurity http) throws Exception {
-    return http.authorizeHttpRequests(a -> a.anyRequest().authenticated())
-        .formLogin(f -> f.defaultSuccessUrl("/", true))
+    return http.authorizeHttpRequests(
+            a ->
+                a.requestMatchers(
+                        "/pilot.css",
+                        "/fmy-mark.png",
+                        "/assets/LiberationSerif-*.ttf",
+                        "/assets/LiberationSans-*.ttf")
+                    .permitAll()
+                    .anyRequest()
+                    .authenticated())
+        .formLogin(f -> f.loginPage("/login").defaultSuccessUrl("/", true).permitAll())
         .exceptionHandling(
             e ->
                 e.defaultAuthenticationEntryPointFor(

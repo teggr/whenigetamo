@@ -10,6 +10,6 @@ python3 - "$web/index.html" <<'PY'
 from pathlib import Path
 import sys
 p=Path(sys.argv[1])
-p.write_text(p.read_text().replace('<script src="cn1-pwa.js"></script>', '').replace("window.cn1CORSProxyURL='/cn1-cors-proxy?_target=';", "window.cn1CORSProxyURL='';"))
+p.write_text(p.read_text().replace('</head>', '<link rel="stylesheet" href="pilot-client.css"></head>').replace('<script src="cn1-pwa.js"></script>', '').replace("window.cn1CORSProxyURL='/cn1-cors-proxy?_target=';", "window.cn1CORSProxyURL='';"))
 PY
 mvn -q -f server/pom.xml package

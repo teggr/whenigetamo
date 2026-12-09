@@ -125,7 +125,7 @@ final class Paper {
     return l;
   }
 
-  static Component wrap(String text, int size, boolean bold, boolean serif, int color) {
+  static SpanLabel wrap(String text, int size, boolean bold, boolean serif, int color) {
     SpanLabel s = new SpanLabel(text);
     reset(s);
     reset(s.getTextComponent());

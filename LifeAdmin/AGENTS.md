@@ -1,5 +1,7 @@
 # AGENTS.md
 
+Read and follow the [app design guide](../DESIGN.md) before planning, implementing or reviewing user-facing changes. Use it for product styling and interaction decisions alongside the Codename One implementation guidance below.
+
 This project is a Codename One cross-platform mobile app (Java 17 / Maven /
 ParparVM-iOS / Android / JavaScript / desktop). A vendor-neutral authoring skill
 is bundled in this repository for any AI agent:

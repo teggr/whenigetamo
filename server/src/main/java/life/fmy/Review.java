@@ -19,15 +19,8 @@ class Review {
   @GetMapping(produces = "text/html")
   @ResponseBody
   String page(CsrfToken csrf) {
-    var html =
-        new StringBuilder(
-            "<!doctype html><meta charset=utf-8><meta name=viewport content='width=device-width,"
-                + " initial-scale=1'><title>Pilot"
-                + " feedback</title><style>body{max-width:44rem;margin:2rem auto;padding:0"
-                + " 1rem;font:1rem/1.6"
-                + " system-ui;color:#163c2c}label,textarea{display:block;margin:.5rem"
-                + " 0}textarea{width:100%}article{border-top:1px solid #ccc}</style><a"
-                + " href='/'>Back to tasks</a><h1>Pilot feedback</h1><form method=post>");
+    var html = PilotPage.start("Pilot feedback", true);
+    html.append("<h1>Pilot feedback</h1><form method=post>");
     html.append(hidden(csrf.getParameterName(), csrf.getToken()))
         .append(hidden("key", UUID.randomUUID()));
     html.append(
@@ -37,7 +30,9 @@ class Review {
             + " feedback</option></select></label><label>Details<textarea required maxlength=32000"
             + " rows=3 name=text></textarea></label><button>Save"
             + " feedback</button></form><h2>Observations</h2>");
-    for (var r : tasks.jdbc().queryForList("select * from observation order by at desc"))
+    var observations = tasks.jdbc().queryForList("select * from observation order by at desc");
+    if (observations.isEmpty()) html.append("<p class=empty>No observations yet.</p>");
+    for (var r : observations)
       html.append(
           "<article><b>"
               + esc(r.get("kind"))
@@ -47,12 +42,14 @@ class Review {
               + esc(r.get("text"))
               + "</p></article>");
     html.append("<h2>Suggestion reviews</h2>");
-    for (var r :
+    var reviews =
         tasks
             .jdbc()
             .queryForList(
                 "select t.goal,p.* from proposal p join task t on t.id=p.task where p.status in"
-                    + " ('accept','edit','dismiss') order by t.id,p.revision desc")) {
+                    + " ('accept','edit','dismiss') order by t.id,p.revision desc");
+    if (reviews.isEmpty()) html.append("<p class=empty>No suggestion reviews yet.</p>");
+    for (var r : reviews) {
       html.append(
           "<article><h3>"
               + esc(r.get("goal"))
@@ -70,7 +67,7 @@ class Review {
               + esc(r.get("feedback"))
               + "</p></article>");
     }
-    return html.toString();
+    return PilotPage.finish(html);
   }
 
   @PostMapping

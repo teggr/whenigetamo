@@ -1,5 +1,7 @@
 # whenigetamo
 
+See [DESIGN.md](DESIGN.md) for the app’s visual and interaction conventions.
+
 ## Run the local pilot
 
 Start with `./run-local.sh` and open [the pilot](http://127.0.0.1:8187/). Sign in as **pilot** using the randomly generated password in `.local/password`. The launcher binds to loopback. Your task data lives in `.local/pilot.sqlite`. Stop the foreground process with Ctrl-C. To rebuild after editing, run `./build-local.sh` and restart the launcher. The build uses a JDK 17 or newer, Maven, Python 3 and unzip.
