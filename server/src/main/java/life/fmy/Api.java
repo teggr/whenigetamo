@@ -59,10 +59,12 @@ public class Api {
                       case "Add task" -> "What would you like to do?";
                       case "Edit goal" -> "Goal";
                       case "Add a note" -> "Note";
+                      case "Answer question" -> "Your answer";
                       case "Record decision" -> "What did you decide?";
                       case "Record a handoff" -> "What are you waiting for?";
                       default -> "Next action";
                     };
+                case "query" -> "Search question";
                 case "owner" -> "Who are you waiting on?";
                 case "day" -> "Date (YYYY-MM-DD, optional)";
                 case "private" -> "Keep private from AI";
@@ -70,7 +72,7 @@ public class Api {
                 default -> f;
               },
               "required",
-              Set.of("text", "owner").contains(f),
+              Set.of("text", "owner", "query").contains(f),
               "type",
               switch (f) {
                 case "private" -> "checkbox";
@@ -107,7 +109,8 @@ public class Api {
   public Map<String, Object> list() {
     LocalDate today = LocalDate.now(tasks.clock());
     var rows = new ArrayList<Map<String, Object>>();
-    for (var task : tasks.jdbc().queryForList("select * from task order by id")) {
+    for (var task :
+        tasks.jdbc().queryForList("select * from task where state<>'deleted' order by id")) {
       long id = ((Number) task.get("id")).longValue();
       var items =
           tasks.items(id).stream().filter(i -> ((Number) i.get("done")).intValue() == 0).toList();
@@ -152,6 +155,9 @@ public class Api {
       if (closed) rank = 3;
       else if (firstDue != null) rank = 0;
       else if (firstAction == null && firstWait != null && sortAction == null) rank = 2;
+      String researchState = Objects.toString(tasks.research().latest(id).get("status"), "");
+      if (!closed && firstDue == null && researchState.equals("waiting")) rank = 2;
+      if (!closed && researchState.equals("review") && rank == 2) rank = 1;
       if (rank == 1 && dates.isEmpty()) {
         dates.add(today.toString());
         datesLabel.add("Suggested today · " + today);
@@ -162,6 +168,14 @@ public class Api {
       else if ("ready".equals(p.get("status"))) next = (String) p.get("action");
       else if (firstAction != null) next = firstAction;
       else if (firstWait != null) next = "Waiting on " + firstWait;
+      if (!closed && firstDue == null) {
+        if (researchState.equals("waiting"))
+          next = "Waiting for the assistant · Researching this step";
+        if (researchState.equals("review")) next = "Ready for your review · Choose a result";
+        if (researchState.equals("failed")) next = "Research needs attention";
+        if (researchState.equals("empty")) next = "No sourced results · Refine search";
+      }
+      task.put("researchState", researchState);
       task.put("next", next);
       task.put("handoffs", waits);
       task.put("dateLabels", datesLabel);
@@ -194,14 +208,24 @@ public class Api {
     var task = tasks.task(id);
     int rev = tasks.revision(task);
     var forms = new LinkedHashMap<String, Object>();
-    tasks.actions(id, task).forEach((k, a) -> forms.put(k, form(url(id) + "/" + k, a)));
+    tasks
+        .actions(id, task)
+        .forEach(
+            (k, a) ->
+                forms.put(k.startsWith("research-") ? "research" : k, form(url(id) + "/" + k, a)));
     var links = new LinkedHashMap<String, Object>();
     links.put("self", link(url(id)));
     links.put("tasks", link("/api/tasks"));
     links.put("documents", link("/documents/" + id));
     task.put("_templates", forms);
     task.put("_links", links);
-    task.put("items", tasks.items(id));
+    var items = tasks.items(id);
+    items.forEach(item -> item.put("answers", item.get("answers").toString().lines().toList()));
+    task.put("items", items);
+    var search = new LinkedHashMap<>(tasks.research().latest(id));
+    if (Set.of("review", "chosen").contains(Objects.toString(search.get("status"), "")))
+      search.put("options", tasks.research().options(search.get("id")));
+    task.put("stepSearch", search);
     task.put(
         "history",
         tasks
@@ -215,7 +239,27 @@ public class Api {
                 "select id,case when file is null then text else filename end as label,private from"
                     + " evidence where task=? order by id",
                 id));
-    task.put("suggestion", tasks.proposal(id, rev));
+    var suggestion = new LinkedHashMap<>(tasks.proposal(id, rev));
+    suggestion.put("answers", Objects.toString(suggestion.get("answers"), "").lines().toList());
+    task.put("suggestion", suggestion);
+    if (forms.containsKey("research")) {
+      var current =
+          items.stream()
+              .filter(i -> "".equals(i.get("owner")) && ((Number) i.get("done")).intValue() == 0)
+              .toList();
+      var step =
+          current.stream()
+              .filter(i -> Objects.equals(i.get("id"), task.get("next_item")))
+              .findFirst()
+              .orElse(current.isEmpty() ? Map.of() : current.get(0));
+      task.put(
+          "researchQuery",
+          search.containsKey("query")
+              ? search.get("query")
+              : "ready".equals(suggestion.get("status"))
+                  ? suggestion.get("research_query")
+                  : step.get("research_query"));
+    }
     task.put("aiEnabled", ai);
     task.put(
         "reviews",
@@ -252,6 +296,6 @@ public class Api {
     }
     String hash = digest(url(id), cmd, tag, json.writeValueAsString(new TreeMap<>(body)));
     tasks.change(id, rev, cmd, body, key, hash);
-    return detail(id);
+    return cmd.equals("delete") ? list() : detail(id);
   }
 }

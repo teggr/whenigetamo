@@ -5,7 +5,7 @@ mvn -q -f LifeAdmin/pom.xml package -DskipTests -Dcodename1.platform=javascript 
 web=server/target/classes/static
 mkdir -p "$web"
 unzip -oq LifeAdmin/common/target/lifeadmin-common-1.0-SNAPSHOT.zip -d "$web"
-# This connected-only client must never cache authenticated pages for offline use.
+# This connected-only client must never cache task pages for offline use.
 python3 - "$web/index.html" <<'PY'
 from pathlib import Path
 import sys

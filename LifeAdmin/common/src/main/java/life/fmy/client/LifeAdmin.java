@@ -70,16 +70,14 @@ public class LifeAdmin extends Lifecycle {
     } else r.setPost(false);
     NetworkManager.getInstance().addToQueueAndWait(r);
     int code = r.getResponseCode();
-    if (code == 401 || code == 403) {
-      Form f = screen();
-      Container message = sheet(body(f, null));
-      pad(message, 20, 20, 16);
-      message.add(wrap("Sign in to open your private tasks.", 22, false, true, INK));
-      message.add(
-          spaced(
-              control("Sign in", true, () -> execute(origin + "/login")),
-              control("Reconnect", false, this::startSession)));
-      f.show();
+    if (code == 403 && body != null) {
+      Map root = request("/api", null, null, null);
+      if (root != null) {
+        csrf = str(root, "csrfToken");
+        csrfHeader = str(root, "csrfHeader");
+        Dialog.show(
+            "Please try again", "The connection was refreshed. Try saving again.", "OK", null);
+      }
       return null;
     }
     if (code == 409) {
@@ -250,6 +248,39 @@ public class LifeAdmin extends Lifecycle {
     body.add(foot);
     adapt(f, this::home);
     f.show();
+    if (!waitingSearches(feed).isEmpty()) {
+      pollSearch(
+          f,
+          () -> {
+            Map latest = request(tasksUrl, null, null, null);
+            if (latest == null || Display.getInstance().getCurrent() != f) return true;
+            if (waitingSearches(feed).equals(waitingSearches(latest))) return false;
+            feed = latest;
+            home();
+            return true;
+          });
+    }
+  }
+
+  private static java.util.List<String> waitingSearches(Map list) {
+    java.util.List<String> ids = new ArrayList<>();
+    for (Map row : rows(map(list, "_embedded"), "tasks"))
+      if ("waiting".equals(str(row, "researchState"))) ids.add(str(row, "id"));
+    return ids;
+  }
+
+  private interface SearchRefresh {
+    boolean finished();
+  }
+
+  private static void pollSearch(Form form, SearchRefresh refresh) {
+    new com.codename1.ui.util.UITimer(
+            () -> {
+              if (Display.getInstance().getCurrent() == form
+                  && !refresh.finished()
+                  && Display.getInstance().getCurrent() == form) pollSearch(form, refresh);
+            })
+        .schedule(3500, false, form);
   }
 
   private static void adapt(Form form, Runnable redraw) {
@@ -554,10 +585,174 @@ public class LifeAdmin extends Lifecycle {
     body.add(footer);
     adapt(f, () -> detail(task));
     f.show();
+    if ("waiting".equals(str(map(task, "stepSearch"), "status"))) {
+      pollSearch(
+          f,
+          () -> {
+            Map fresh = request(href(task, "self"), null, null, null);
+            if (fresh == null) return true;
+            if ("waiting".equals(str(map(fresh, "stepSearch"), "status"))) return false;
+            if (Display.getInstance().getCurrent() == f) detail(fresh);
+            return true;
+          });
+    }
   }
 
   private Button action(Map task, String cmd, String title, boolean primary) {
     return control(title, primary, () -> editor(task, cmd, task));
+  }
+
+  private void saveAnswer(Map task, String command, String answer, String key) {
+    Map<String, String> values = new LinkedHashMap<>();
+    values.put("text", answer);
+    Map template = map(map(task, "_templates"), command);
+    Map result =
+        request(
+            str(template, "target"),
+            values,
+            String.valueOf(((Number) task.get("revision")).intValue()),
+            key);
+    if (result != null) detail(result);
+  }
+
+  private Button answerChoice(Map task, String command, String question, String answer) {
+    String key = Util.getUUID();
+    return control(
+        answer,
+        false,
+        () -> {
+          String q = question.trim().toLowerCase();
+          String a = answer.trim().toLowerCase();
+          boolean planning =
+              q.startsWith("would you like")
+                  || q.startsWith("do you want")
+                  || q.startsWith("should we")
+                  || q.startsWith("shall we");
+          if (!planning || a.startsWith("no") || a.startsWith("wait") || a.contains("already")) {
+            saveAnswer(task, command, answer, key);
+            return;
+          }
+          Form f = screen();
+          Container c = sheet(body(f, null));
+          pad(c, 24, 24, compact() ? 16 : 32);
+          c.add(bar(control("← Back", false, () -> detail(task))));
+          Component heading = wrap("Do you need help taking this step?", 28, false, true, INK);
+          pad(heading, 16, 12, 0);
+          c.add(heading);
+          c.add(wrap(question, 18, false, true, INK));
+          Component selected = wrap("Your choice: " + answer, 16, true, false, INK);
+          pad(selected, 10, 10, 0);
+          c.add(selected);
+          Component hint =
+              wrap(
+                  "This records your plan. You can confirm what happened afterwards.",
+                  15,
+                  false,
+                  false,
+                  MUTED);
+          pad(hint, 0, 16, 0);
+          c.add(hint);
+          c.add(
+              spaced(
+                  control(
+                      "Help me get started",
+                      true,
+                      () ->
+                          saveAnswer(
+                              task, command, answer + " — I need help getting started.", key)),
+                  control(
+                      "I can take it from here",
+                      false,
+                      () ->
+                          saveAnswer(
+                              task,
+                              command,
+                              answer + " — I plan to take this step myself.",
+                              key))));
+          f.show();
+        });
+  }
+
+  private static boolean yesNoQuestion(String question) {
+    String lower = question.trim().toLowerCase();
+    String first = lower.substring(0, (lower + " ").indexOf(' '));
+    return " am are is was were do does did can could will would shall should may might has have had "
+                .indexOf(" " + first + " ")
+            >= 0
+        && lower.indexOf(" or ") < 0;
+  }
+
+  private Button researchCommand(Map task, String command, String label, boolean primary) {
+    String key = Util.getUUID();
+    return control(
+        label,
+        primary,
+        () -> {
+          Map result =
+              request(
+                  str(map(map(task, "_templates"), command), "target"),
+                  new LinkedHashMap<>(),
+                  String.valueOf(((Number) task.get("revision")).intValue()),
+                  key);
+          if (result != null) detail(result);
+        });
+  }
+
+  private boolean researchSection(Map task, Container prompt) {
+    Map job = map(task, "stepSearch");
+    String state = str(job, "status");
+    boolean waiting = state.equals("waiting"), review = state.equals("review");
+    if (waiting || review) {
+      prompt.add(overline(waiting ? "WAITING FOR THE ASSISTANT" : "READY FOR YOUR REVIEW"));
+      prompt.add(wrap(str(job, "query"), 17, false, false, INK));
+      if (review)
+        for (Map option : rows(job, "options")) {
+          prompt.add(line());
+          Container entry = col();
+          pad(entry, 12, 14, 0);
+          prompt.add(entry);
+          entry.add(wrap(str(option, "name"), 18, true, false, INK));
+          Component description = wrap(str(option, "summary"), 15, false, false, INK);
+          pad(description, 6, 8, 0);
+          entry.add(description);
+          Button source = plain("View source", 14, false, () -> execute(str(option, "source")));
+          source.setAccessibilityText("View source for " + str(option, "name"));
+          Button choose =
+              researchCommand(
+                  task,
+                  "pick-result-" + ((Number) option.get("slot")).intValue(),
+                  "Choose this result",
+                  false);
+          choose.setAccessibilityText("Choose " + str(option, "name"));
+          entry.add(spaced(choose, source));
+        }
+      prompt.add(
+          bar(
+              researchCommand(
+                  task, "cancel-research", waiting ? "Cancel search" : "Discard results", false)));
+      return true;
+    }
+    if (state.equals("failed") || state.equals("empty") || state.equals("cancelled"))
+      prompt.add(
+          wrap(
+              state.equals("failed")
+                  ? "The search could not finish."
+                  : state.equals("empty")
+                      ? "No sourced results found. Try a more specific search."
+                      : "Search cancelled.",
+              15,
+              false,
+              false,
+              MUTED));
+    if (map(task, "_templates").containsKey("research"))
+      prompt.add(
+          bar(
+              action(
+                  task,
+                  "research",
+                  state.isEmpty() ? "Research this step" : "Search again",
+                  false)));
+    return false;
   }
 
   private void overview(Map task, Container section) {
@@ -593,7 +788,10 @@ public class LifeAdmin extends Lifecycle {
           suggested
               ? str(p, "action")
               : next == null ? "What needs to happen next?" : str(next, "text");
-      boolean completion = !suggested && next != null && !question.endsWith("?");
+      boolean completion =
+          !suggested
+              && next != null
+              && !forms.containsKey("answer-" + ((Number) next.get("id")).longValue());
       Component q =
           wrap(completion ? "Is the current action complete?" : question, 25, false, true, INK);
       pad(q, 8, 12, 0);
@@ -603,22 +801,63 @@ public class LifeAdmin extends Lifecycle {
         pad(instruction, 0, 14, 0);
         prompt.add(instruction);
       }
-      if (suggested) {
-        prompt.add(wrap(str(p, "reason"), 15, false, false, INK));
-        Container choices = bar();
-        for (String k : new String[] {"accept", "edit", "dismiss"})
-          choices.add(action(task, k, str(map(forms, k), "title"), k.equals("accept")));
-        prompt.add(choices);
-      } else if (next != null) {
-        String finish = "finish-" + ((Number) next.get("id")).longValue();
-        Button decide = action(task, "decision", "Record decision", !completion),
-            finishStep = action(task, finish, "Complete action", completion);
-        prompt.add(completion ? spaced(finishStep, decide) : spaced(decide, finishStep));
-      } else prompt.add(bar(action(task, "action", "Add an action", true)));
-      if ("true".equalsIgnoreCase(str(task, "aiEnabled")) && "queued".equals(str(p, "status")))
-        prompt.add(label("Suggestion pending", 13, false, false, MUTED));
-      if (forms.containsKey("retry"))
-        prompt.add(bar(action(task, "retry", "Retry suggestion", false)));
+      boolean researching = researchSection(task, prompt);
+      if (!researching) {
+        if (suggested) {
+          prompt.add(wrap(str(p, "reason"), 15, false, false, INK));
+          java.util.List<String> answers = (java.util.List<String>) p.get("answers");
+          if (answers != null && !answers.isEmpty()) {
+            Component preview =
+                wrap(
+                    "Suggested answers: " + com.codename1.util.StringUtil.join(answers, " · "),
+                    15,
+                    false,
+                    false,
+                    INK);
+            pad(preview, 8, 12, 0);
+            prompt.add(preview);
+          }
+          Container choices = bar();
+          for (String k : new String[] {"accept", "edit", "dismiss"})
+            choices.add(action(task, k, str(map(forms, k), "title"), k.equals("accept")));
+          prompt.add(choices);
+        } else if (next != null) {
+          String finish = "finish-" + ((Number) next.get("id")).longValue();
+          String answer = "answer-" + ((Number) next.get("id")).longValue();
+          if (forms.containsKey(answer)) {
+            java.util.List<String> options = (java.util.List<String>) next.get("answers");
+            if (options == null || options.isEmpty()) {
+              options = new ArrayList<>();
+              if (yesNoQuestion(question)) {
+                options.add("Yes");
+                options.add("No");
+              }
+            }
+            if (options.isEmpty()) prompt.add(bar(action(task, answer, "Answer question", true)));
+            else {
+              Container choices = compact() ? col() : bar();
+              for (String option : options) {
+                Button choice = answerChoice(task, answer, question, option);
+                choice.getAllStyles().setMarginRight(px(6));
+                choice.getAllStyles().setMarginBottom(px(6));
+                choices.add(choice);
+              }
+              choices.add(action(task, answer, "Other…", false));
+              prompt.add(choices);
+            }
+            prompt.add(
+                bar(control("I need help first…", false, () -> editor(task, answer, task, true))));
+          } else {
+            Button decide = action(task, "decision", "Record decision", !completion),
+                finishStep = action(task, finish, "Complete action", completion);
+            prompt.add(completion ? spaced(finishStep, decide) : spaced(decide, finishStep));
+          }
+        } else prompt.add(bar(action(task, "action", "Add an action", true)));
+        if ("true".equalsIgnoreCase(str(task, "aiEnabled")) && "queued".equals(str(p, "status")))
+          prompt.add(label("Suggestion pending", 13, false, false, MUTED));
+        if (forms.containsKey("retry"))
+          prompt.add(bar(action(task, "retry", "Retry suggestion", false)));
+      }
       section.add(prompt);
     }
     if (!str(task, "deadline").isEmpty())
@@ -630,21 +869,29 @@ public class LifeAdmin extends Lifecycle {
     for (Map i : rows(task, "items")) {
       String cmd = "finish-" + ((Number) i.get("id")).longValue();
       boolean done = ((Number) i.get("done")).intValue() == 1;
+      String recorded = str(i, "recorded_answer");
       Component text =
           wrap(
-              (done ? "✓  " : "○  ") + str(i, "text") + " · " + (done ? "Done" : "Open"),
+              (done ? "✓  " : "○  ")
+                  + str(i, "text")
+                  + " · "
+                  + (!recorded.isEmpty() ? "Answered: " + recorded : done ? "Done" : "Open"),
               15,
               false,
               false,
               INK);
+      String answerCommand = "answer-" + ((Number) i.get("id")).longValue();
+      boolean answerable = forms.containsKey(answerCommand);
       Container row =
           split(
               text,
               forms.containsKey(cmd)
                   ? bar(
                       mini(
-                          str(i, "owner").isEmpty() ? "Complete action" : "Reply received",
-                          () -> editor(task, cmd, task)))
+                          answerable
+                              ? "Answer question"
+                              : str(i, "owner").isEmpty() ? "Complete action" : "Reply received",
+                          () -> editor(task, answerable ? answerCommand : cmd, task)))
                   : bar());
       pad(row, 10, 10, 0);
       section.add(row);
@@ -660,6 +907,7 @@ public class LifeAdmin extends Lifecycle {
               spaced(
                   action(task, "achieved", "Mark achieved", false),
                   action(task, "dropped", "Drop task", false))));
+    if (forms.containsKey("delete")) section.add(bar(action(task, "delete", "Delete task", false)));
   }
 
   private Container disclosure(String title, Container inner) {
@@ -683,6 +931,10 @@ public class LifeAdmin extends Lifecycle {
   }
 
   private void editor(Map resource, String k, Map task) {
+    editor(resource, k, task, false);
+  }
+
+  private void editor(Map resource, String k, Map task, boolean helpFirst) {
     Map template = map(map(resource, "_templates"), k);
     Form f = screen();
     Container edit = sheet(body(f, null));
@@ -696,19 +948,72 @@ public class LifeAdmin extends Lifecycle {
                   if (task == null) home();
                   else detail(task);
                 })));
-    Component heading = wrap(str(template, "title"), 32, false, true, INK);
+    Component heading =
+        wrap(
+            helpFirst ? "What do you need help with first?" : str(template, "title"),
+            32,
+            false,
+            true,
+            INK);
     pad(heading, 16, 18, 0);
     edit.add(heading);
+    if (k.startsWith("answer-")) {
+      for (Map item : rows(task, "items")) {
+        if (k.equals("answer-" + ((Number) item.get("id")).longValue())) {
+          Component question = wrap(str(item, "text"), 20, false, true, INK);
+          pad(question, 0, 14, 0);
+          edit.add(question);
+          break;
+        }
+      }
+    }
+    if (k.equals("research")) {
+      edit.add(
+          wrap(
+              "Edit the question below. The assistant will search the web and bring back sources"
+                  + " for you to review.",
+              16,
+              false,
+              false,
+              INK));
+    }
+    boolean deleting = k.equals("delete");
+    if (deleting) {
+      Component warning =
+          wrap(
+              "Delete “"
+                  + str(task, "original")
+                  + "” and its steps, attachments and history? This cannot be undone in the app.",
+              16,
+              false,
+              false,
+              INK);
+      pad(warning, 0, 16, 0);
+      edit.add(warning);
+    }
+    if (k.equals("dropped")) {
+      edit.add(
+          wrap("Dropped tasks stay in your list with their history.", 16, false, false, MUTED));
+    }
     Map<String, Component> inputs = new LinkedHashMap<>();
     for (Map field : rows(template, "properties")) {
       String name = str(field, "name");
       Component control;
       if ("checkbox".equals(str(field, "type"))) control = new CheckBox(str(field, "prompt"));
       else {
-        edit.add(label(str(field, "prompt"), 15, true, false, INK));
+        edit.add(
+            label(
+                helpFirst && name.equals("text")
+                    ? "What still needs to happen?"
+                    : str(field, "prompt"),
+                15,
+                true,
+                false,
+                INK));
         TextField t = new TextField();
-        t.setMaxSize(32000);
+        t.setMaxSize(k.equals("research") ? 500 : 32000);
         field(t);
+        if (k.equals("research")) t.setText(str(task, "researchQuery"));
         if (task != null && k.equals("edit") && name.equals("text"))
           t.setText(str(map(task, "suggestion"), "action"));
         if (task != null && k.equals("goal")) t.setText(str(task, "goal"));
@@ -725,7 +1030,7 @@ public class LifeAdmin extends Lifecycle {
     edit.add(
         bar(
             control(
-                "Save",
+                deleting ? "Delete task" : k.equals("research") ? "Start search" : "Save",
                 true,
                 () -> {
                   Map<String, String> values = new LinkedHashMap<>();
@@ -749,6 +1054,8 @@ public class LifeAdmin extends Lifecycle {
                       return;
                     }
                   }
+                  if (helpFirst)
+                    values.put("text", "I need help first: " + values.get("text").trim());
                   String payload = Result.fromContent(values).toString();
                   if (!payload.equals(lastBody[0])) {
                     lastBody[0] = payload;
@@ -760,6 +1067,11 @@ public class LifeAdmin extends Lifecycle {
                           : String.valueOf(((Number) task.get("revision")).intValue());
                   Map result = request(str(template, "target"), values, revision, key[0]);
                   if (result != null) {
+                    if (deleting) {
+                      feed = result;
+                      home();
+                      return;
+                    }
                     if (task == null) tab = "Overview";
                     detail(result);
                   }

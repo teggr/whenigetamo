@@ -1,6 +1,8 @@
 package life.fmy;
 
 import static org.assertj.core.api.Assertions.*;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.*;
 
 import java.nio.file.*;
 import java.sql.*;
@@ -8,14 +10,16 @@ import java.time.*;
 import java.util.*;
 import org.junit.jupiter.api.*;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
+import org.springframework.test.web.servlet.MockMvc;
 import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.web.server.ResponseStatusException;
 
-@SpringBootTest(
-    properties = {"spring.security.user.password=test-only", "spring.ai.model.chat=none"})
+@AutoConfigureMockMvc
+@SpringBootTest(properties = "spring.ai.model.chat=none")
 class PilotTest {
   static final Path dir;
 
@@ -31,6 +35,166 @@ class PilotTest {
   static void config(DynamicPropertyRegistry r) {
     r.add("spring.datasource.url", () -> "jdbc:sqlite:" + dir.resolve("test.sqlite"));
     r.add("FMY_BACKUPS", () -> dir.resolve("backups").toString());
+  }
+
+  @Autowired MockMvc web;
+
+  @Test
+  void researchPublishesConsultedSourcesAndIgnoresLateCancelledResults() throws Exception {
+    var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
+    var worker = new StepResearch(tasks.jdbc(), tx, mapper, "", "test", "http://localhost");
+    long task = tasks.create(key(), "Garage source test");
+    tasks.addItem(task, "Compare sources?", "", null);
+    String id = key();
+    tasks
+        .jdbc()
+        .update(
+            "insert into step_search(id,task,query,status,item_id) values(?,?,?,'waiting',(select"
+                + " id from item where task=?))",
+            id,
+            task,
+            "York",
+            task);
+    var sourced =
+        Map.of(
+            "name",
+            "Verified Garage",
+            "location",
+            "York",
+            "summary",
+            "Bodywork",
+            "source",
+            "https://example.org/bodywork");
+    var unverified =
+        Map.of(
+            "name",
+            "Unsourced Garage",
+            "location",
+            "York",
+            "summary",
+            "Bodywork",
+            "source",
+            "https://example.org/unvisited");
+    String reply = mapper.writeValueAsString(Map.of("results", List.of(sourced, unverified)));
+    var response =
+        mapper.valueToTree(
+            Map.of(
+                "output",
+                List.of(
+                    Map.of(
+                        "type",
+                        "web_search_call",
+                        "action",
+                        Map.of("sources", List.of(Map.of("url", sourced.get("source"))))),
+                    Map.of(
+                        "type",
+                        "message",
+                        "content",
+                        List.of(Map.of("type", "output_text", "text", reply))))));
+    worker.publish(id, response);
+    assertThat(tasks.research().options(id)).hasSize(1);
+    assertThat(tasks.research().latest(task)).containsEntry("status", "review");
+    tasks.research().cancel(task);
+    String second = key();
+    tasks
+        .jdbc()
+        .update(
+            "insert into step_search(id,task,query,status,item_id) values(?,?,?,'waiting',(select"
+                + " id from item where task=?))",
+            second,
+            task,
+            "Leeds",
+            task);
+    tasks.research().cancel(task);
+    worker.publish(second, response);
+    assertThat(tasks.research().options(second)).isEmpty();
+    assertThat(tasks.research().latest(task)).containsEntry("status", "cancelled");
+  }
+
+  @Test
+  void researchBelongsToTheCurrentStep() {
+    long id = tasks.create(key(), "Get a garage repair estimate");
+    Tasks local = new Tasks(tasks.jdbc(), tasks.clock());
+    local.chatProvider = "openai";
+    assertThat(local.actions(id, local.task(id))).doesNotContainKey("research-proposal-1");
+    suggestions.save(
+        new Suggestions.Work(id, 1, "{}", Set.of()),
+        new Suggestions.Proposed(
+            "add-action",
+            "Which museum has suitable exhibits?",
+            "Compare collections",
+            List.of(),
+            List.of(),
+            "Find museums in York"));
+    assertThat(local.actions(id, local.task(id))).containsKey("research-proposal-1");
+    String first = key();
+    int rev = tasks.revision(tasks.task(id));
+    local.change(id, rev, "research-proposal-1", Map.of("query", "Leeds"), first, "search");
+    local.change(id, rev, "research-proposal-1", Map.of("query", "Leeds"), first, "search");
+    var old = local.research.latest(id);
+    assertThat(old).containsEntry("status", "waiting");
+    local.change(id, ++rev, "cancel-research", Map.of(), key(), "cancel");
+    assertThat(local.research.latest(id)).containsEntry("status", "cancelled");
+    local.change(
+        id, ++rev, "research-item-" + old.get("item_id"), Map.of("query", "York"), key(), "again");
+    var job = local.research.latest(id);
+    assertThat(job.get("id")).isNotEqualTo(old.get("id"));
+    tasks
+        .jdbc()
+        .update(
+            "insert into research_result values(?,0,'Test"
+                + " Museum','Art collection','https://example.org')",
+            job.get("id"));
+    tasks.jdbc().update("update step_search set status='review' where id=?", job.get("id"));
+    assertThat(local.actions(id, local.task(id))).containsKey("pick-result-0");
+    String pick = key();
+    local.change(id, ++rev, "pick-result-0", Map.of(), pick, "choose");
+    local.change(id, rev, "pick-result-0", Map.of(), pick, "choose");
+    assertThat(local.research.latest(id)).isEmpty();
+    assertThat(local.actions(id, local.task(id)))
+        .doesNotContainKeys("research-item-" + old.get("item_id"), "pick-result-0");
+    assertThat(local.items(id).get(0)).containsEntry("done", 1);
+    assertThat(local.items(id).get(0).get("recorded_answer").toString())
+        .contains("Test Museum", "https://example.org");
+    assertThat(local.task(id)).containsEntry("state", "open");
+  }
+
+  @Test
+  void completingAnAcceptedStepRetiresItsActiveSearch() {
+    long id = tasks.create(key(), "Plan a museum visit");
+    var local = new Tasks(tasks.jdbc(), tasks.clock());
+    local.chatProvider = "openai";
+    suggestions.save(
+        new Suggestions.Work(id, 1, "{}", Set.of()),
+        new Suggestions.Proposed(
+            "add-action",
+            "Which museum should I visit?",
+            "Compare exhibits",
+            List.of(),
+            List.of(),
+            "Museums in York"));
+    local.change(id, 1, "accept", Map.of(), key(), "accept");
+    Object item = local.items(id).get(0).get("id");
+    local.change(
+        id, 2, "research-item-" + item, Map.of("query", "Museums in York"), key(), "start");
+    local.change(id, 3, "finish-" + item, Map.of(), key(), "finish");
+    assertThat(local.research.latest(id)).isEmpty();
+    assertThat(local.actions(id, local.task(id)))
+        .doesNotContainKeys("research-item-" + item, "cancel-research");
+    assertThat(
+            tasks
+                .jdbc()
+                .queryForObject(
+                    "select status from step_search where item_id=?", String.class, item))
+        .isEqualTo("cancelled");
+  }
+
+  @Test
+  void localPagesAndApiOpenWithoutAnAccount() throws Exception {
+    web.perform(get("/api/tasks")).andExpect(status().isOk());
+    web.perform(get("/documents/1")).andExpect(status().isOk());
+    web.perform(get("/review")).andExpect(status().isOk());
+    web.perform(get("/login")).andExpect(redirectedUrl("/"));
   }
 
   @Autowired Tasks tasks;
@@ -49,13 +213,78 @@ class PilotTest {
   }
 
   @Test
+  void answerAcceptedQuestionOnceAndKeepGoalOpen() {
+    long id = tasks.create(key(), "Arrange a garage quote");
+    String question = "Would you like to call a garage?";
+    suggestions.save(
+        new Suggestions.Work(id, 1, "{}", Set.of()),
+        new Suggestions.Proposed(
+            "add-action",
+            question,
+            "Arrange a quote",
+            List.of(),
+            List.of("Call the garage", "Ask by email"),
+            ""));
+    change(id, "accept", Map.of());
+    assertThat(tasks.items(id).get(0)).containsEntry("answers", "Call the garage\nAsk by email");
+    String command = "answer-" + tasks.items(id).get(0).get("id");
+    int revision = tasks.revision(tasks.task(id));
+    String requestKey = key();
+    for (int i = 0; i < 2; i++)
+      tasks.change(
+          id, revision, command, Map.of("text", "Ask by email instead"), requestKey, "answer-hash");
+    assertThat(tasks.task(id)).containsEntry("state", "open");
+    assertThat(tasks.items(id).get(0))
+        .containsEntry("done", 1)
+        .containsEntry("recorded_answer", "Ask by email instead");
+    assertThat(
+            tasks.jdbc().queryForList("select text from evidence where task=?", String.class, id))
+        .containsExactly(question + " — Ask by email instead");
+    assertThat(tasks.actions(id, tasks.task(id))).doesNotContainKey(command);
+    assertThat(tasks.proposal(id, revision + 1)).containsEntry("status", "queued");
+  }
+
+  @Test
+  void deleteRemovesDroppedTaskContentAndAllowsSafeRetry() throws Exception {
+    String title = "Deletion test task";
+    String captureKey = key();
+    long id = tasks.create(captureKey, title);
+    change(id, "note", Map.of("text", "Attachment"));
+    change(id, "action", Map.of("text", "Next step"));
+    change(id, "dropped", Map.of());
+    String rev = Integer.toString(tasks.revision(tasks.task(id)));
+    String deleteKey = key();
+    assertThatThrownBy(() -> api.update(id, "delete", "1", deleteKey, Map.of()))
+        .isInstanceOf(ResponseStatusException.class);
+    assertThat(api.detail(id).get("_templates").toString()).contains("Delete task");
+    for (int attempt = 0; attempt < 2; attempt++)
+      assertThat(api.update(id, "delete", rev, deleteKey, Map.of()).toString())
+          .doesNotContain(title);
+    assertThat(tasks.create(captureKey, title)).isEqualTo(id);
+    assertThatThrownBy(() -> api.detail(id)).isInstanceOf(ResponseStatusException.class);
+    for (String table : List.of("item", "history", "evidence", "proposal"))
+      assertThat(
+              tasks
+                  .jdbc()
+                  .queryForObject(
+                      "select count(*) from " + table + " where task=?", Integer.class, id))
+          .isZero();
+  }
+
+  @Test
   void dismissedProposalSurvivesReopenAndFinishingOnlyAction() {
     long id = tasks.create(key(), "Maybe play golf");
     int rev = tasks.revision(tasks.task(id));
     var work = new Suggestions.Work(id, rev, "{}", Set.of());
     suggestions.save(
         work,
-        new Suggestions.Proposed("add-action", "Ask James?", "Availability is open", List.of()));
+        new Suggestions.Proposed(
+            "add-action",
+            "Ask James?",
+            "Availability is open",
+            List.of(),
+            List.of("Yes", "No"),
+            ""));
     change(id, "dismiss", Map.of("feedback", "Later"));
     assertThat(tasks.proposal(id, rev)).containsEntry("status", "dismiss");
     assertThat(api.detail(id))
@@ -162,7 +391,12 @@ class PilotTest {
     var transport = org.springframework.test.web.client.MockRestServiceServer.bindTo(rest).build();
     var reply =
         new Suggestions.Proposed(
-            "add-action", "Who needs a ticket?", "Times already researched", List.of());
+            "add-action",
+            "Who needs a ticket?",
+            "Times already researched",
+            List.of(),
+            List.of("Everyone", "Adults only"),
+            "");
     String result;
     try {
       var mapper = new com.fasterxml.jackson.databind.ObjectMapper();
@@ -217,7 +451,12 @@ class PilotTest {
     assertThat(tasks.proposal(id, w.revision())).containsEntry("status", "ready");
     var p =
         new Suggestions.Proposed(
-            "add-action", "Who needs a ticket?", "Times already researched", List.of());
+            "add-action",
+            "Who needs a ticket?",
+            "Times already researched",
+            List.of(),
+            List.of("Everyone", "Adults only"),
+            "");
     suggestions.save(w, p);
     change(id, "edit", Map.of("text", "Ask our side", "feedback", "Too vague"));
     suggestions.save(w, p);
@@ -225,6 +464,12 @@ class PilotTest {
         .containsEntry("status", "edit")
         .containsEntry("feedback", "Too vague");
     assertThat(tasks.proposal(id, w.revision() + 1)).isEmpty();
+    assertThat(tasks.items(id))
+        .anySatisfy(
+            item ->
+                assertThat(item)
+                    .containsEntry("text", "Ask our side")
+                    .containsEntry("answers", ""));
     assertThat(api.list().toString()).contains("Ask our side");
   }
 

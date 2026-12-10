@@ -13,10 +13,19 @@ import org.springframework.web.server.ResponseStatusException;
 public class Tasks {
   final JdbcTemplate db;
   final Clock clock;
+  final ResearchJobs research;
+
+  @org.springframework.beans.factory.annotation.Value("${spring.ai.model.chat:none}")
+  String chatProvider;
 
   Tasks(JdbcTemplate db, Clock clock) {
     this.db = db;
+    this.research = new ResearchJobs(db);
     this.clock = clock;
+  }
+
+  ResearchJobs research() {
+    return research;
   }
 
   JdbcTemplate jdbc() {
@@ -59,7 +68,7 @@ public class Tasks {
   }
 
   Map<String, Object> task(long id) {
-    var rows = db.queryForList("select * from task where id=?", id);
+    var rows = db.queryForList("select * from task where id=? and state<>'deleted'", id);
     if (rows.isEmpty()) throw new ResponseStatusException(NOT_FOUND);
     return rows.get(0);
   }
@@ -69,7 +78,10 @@ public class Tasks {
   }
 
   List<Map<String, Object>> items(long id) {
-    return db.queryForList("select * from item where task=? order by done,id", id);
+    return db.queryForList(
+        "select i.*, substr(e.text, length(i.text)+4) as recorded_answer from item i"
+            + " left join evidence e on e.id=i.answer_evidence where i.task=? order by i.done,i.id",
+        id);
   }
 
   Map<String, Object> proposal(long id, int revision) {
@@ -84,7 +96,9 @@ public class Tasks {
 
   Map<String, Action> actions(long id, Map<String, Object> t) {
     var a = new LinkedHashMap<String, Action>();
+    a.put("delete", new Action("Delete task"));
     if (!"open".equals(t.get("state"))) return a;
+    research.commands(a, id, t, "openai".equals(chatProvider));
     a.put("goal", new Action("Edit goal", "text"));
     a.put("decision", new Action("Record decision", "text", "private"));
     a.put("action", new Action("Add an action", "text", "day"));
@@ -92,8 +106,13 @@ public class Tasks {
     a.put("deadline", new Action("Set or clear external deadline", "day"));
     a.put("note", new Action("Add a note", "text", "private"));
     for (var item : items(id))
-      if (((Number) item.get("done")).intValue() == 0)
+      if (((Number) item.get("done")).intValue() == 0) {
+        if ("".equals(item.get("owner"))
+            && (item.get("text").toString().stripTrailing().endsWith("?")
+                || !"".equals(item.get("answers"))))
+          a.put("answer-" + item.get("id"), new Action("Answer question", "text", "private"));
         a.put("finish-" + item.get("id"), new Action("Complete · " + item.get("text")));
+      }
     var p = proposal(id, revision(t));
     if ("ready".equals(p.get("status"))) {
       a.put("accept", new Action("Accept suggestion", "feedback"));
@@ -148,8 +167,50 @@ public class Tasks {
     var t = task(id);
     if (revision(t) != rev) throw conflict();
     if (!actions(id, t).containsKey(cmd)) throw conflict();
+    if (cmd.equals("delete")) {
+      // Keep the ID and command receipts so delayed retries cannot recreate or target another task.
+      int updated =
+          db.update(
+              "update task set state='deleted',original='',goal='',deadline=null,next_item=null,"
+                  + "revision=revision+1 where id=? and revision=?",
+              id,
+              rev);
+      if (updated != 1) throw conflict();
+      research.cancel(id);
+      db.update(
+          "delete from research_result where search in (select id from step_search where task=?)",
+          id);
+      db.update("update step_search set query='' where task=?", id);
+      db.update("delete from evidence where task=?", id);
+      db.update("delete from item where task=?", id);
+      db.update("delete from history where task=?", id);
+      db.update("delete from proposal where task=?", id);
+      db.update("insert into receipt values(?,?,?)", key, fingerprint, id);
+      return;
+    }
     String event;
-    if (cmd.startsWith("finish-")) {
+    if (cmd.startsWith("research-")
+        || cmd.equals("cancel-research")
+        || cmd.startsWith("pick-result-")) {
+      event = research.change(this, id, cmd, input);
+      advance(id, rev, event, key, fingerprint, cmd.startsWith("pick-result-"));
+      return;
+    }
+    if (cmd.startsWith("answer-")) {
+      long item = Long.parseLong(cmd.substring(7));
+      String question =
+          db.queryForObject("select text from item where task=? and id=?", String.class, id, item);
+      String answer = required(input, "text");
+      String decision = question + " — " + answer;
+      boolean priv = Boolean.parseBoolean(value(input, "private"));
+      db.update(
+          "insert into evidence(task,text,private) values(?,?,?)", id, decision, priv ? 1 : 0);
+      db.update(
+          "update item set done=1, answer_evidence=last_insert_rowid() where task=? and id=?",
+          id,
+          item);
+      event = "Decision · " + decision;
+    } else if (cmd.startsWith("finish-")) {
       long item = Long.parseLong(cmd.substring(7));
       event =
           "Completed · "
@@ -195,24 +256,13 @@ public class Tasks {
                   id,
                   rev);
               if (!cmd.equals("dismiss")) {
-                var same =
-                    db.queryForList(
-                        "select id from item where task=? and text=? and owner='' and done=0 order"
-                            + " by id limit 1",
-                        Long.class,
-                        id,
-                        text);
-                long next;
-                if (same.isEmpty()) {
-                  addItem(id, text, "", null);
-                  next = db.queryForObject("select last_insert_rowid()", Long.class);
-                } else next = same.get(0);
-                db.update("update task set next_item=? where id=?", next, id);
+                useProposal(id, p, text);
               }
               yield "Suggestion " + cmd + " · " + text;
             }
             case "retry" -> "Requested another suggestion";
             case "achieved", "dropped" -> {
+              research.cancel(id);
               db.update("update task set state=? where id=?", cmd, id);
               yield "Goal " + cmd;
             }
@@ -227,6 +277,28 @@ public class Tasks {
         !Set.of("accept", "edit", "dismiss", "achieved", "dropped").contains(cmd));
   }
 
+  long useProposal(long id, Map<String, Object> p, String text) {
+    var same =
+        db.queryForList(
+            "select id from item where task=? and text=? and owner='' and done=0 order"
+                + " by id limit 1",
+            Long.class,
+            id,
+            text);
+    long next;
+    if (same.isEmpty()) {
+      addItem(id, text, "", null);
+      next = db.queryForObject("select last_insert_rowid()", Long.class);
+    } else next = same.get(0);
+    db.update(
+        "update item set answers=?,research_query=? where id=?",
+        text.equals(p.get("action")) ? p.get("answers") : "",
+        text.equals(p.get("action")) ? p.get("research_query") : "",
+        next);
+    db.update("update task set next_item=? where id=?", next, id);
+    return next;
+  }
+
   void addItem(long id, String text, String owner, String day) {
     db.update("insert into item(task,text,owner,day) values(?,?,?,?)", id, text, owner, day);
   }
@@ -234,6 +306,7 @@ public class Tasks {
   void advance(long id, int rev, String event, String key, String hash, boolean suggest) {
     if (db.update("update task set revision=revision+1 where id=? and revision=?", id, rev) != 1)
       throw conflict();
+    research.cancelObsolete(id);
     record(id, event);
     if (suggest) queue(id, rev + 1);
     db.update("insert into receipt values(?,?,?)", key, hash, id);

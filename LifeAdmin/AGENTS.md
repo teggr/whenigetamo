@@ -23,8 +23,8 @@ Do this before reporting any UI work done:
 S=.agent-skills/codename-one/tools/Sim.java
 java $S wait                                      # blocks until the app answers (first build takes a while)
 java $S snapshot                                  # the screen as JSON: every node, label, value, action
-java $S tap "Sign In"                             # by label, or by node id from the snapshot
-java $S type "Email" alice@example.com
+java $S tap "+ Add task"                             # by label, or by node id from the snapshot
+java $S snapshot                                 # inspect the capture form
 java $S screenshot target/after.png               # then LOOK at the PNG
 java $S record-start target/flow.mp4              # video of a flow (needs ffmpeg) ... record-stop
 kill %1                                           # stop the simulator when done

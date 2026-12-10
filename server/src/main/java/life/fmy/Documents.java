@@ -40,7 +40,7 @@ public class Documents {
     var t = tasks.task(id);
     String path = "/documents/" + id;
     boolean open = "open".equals(t.get("state"));
-    var html = PilotPage.start("Documents and excerpts", true);
+    var html = PilotPage.start("Documents and excerpts");
     html.append("<h1>Documents and excerpts</h1><p>").append(esc(t.get("original"))).append("</p>");
     if (open)
       html.append(

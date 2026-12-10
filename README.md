@@ -4,15 +4,19 @@ See [DESIGN.md](DESIGN.md) for the app’s visual and interaction conventions.
 
 ## Run the local pilot
 
-Start with `./run-local.sh` and open [the pilot](http://127.0.0.1:8187/). Sign in as **pilot** using the randomly generated password in `.local/password`. The launcher binds to loopback. Your task data lives in `.local/pilot.sqlite`. Stop the foreground process with Ctrl-C. To rebuild after editing, run `./build-local.sh` and restart the launcher. The build uses a JDK 17 or newer, Maven, Python 3 and unzip.
+Start with `./run-local.sh` and open [the pilot](http://127.0.0.1:8187/). The task list opens directly. The launcher binds to loopback. Your task data lives in `.local/pilot.sqlite`. Stop the foreground process with Ctrl-C. To rebuild after editing, run `./build-local.sh` and restart the launcher. The build uses a JDK 17 or newer, Maven, Python 3 and unzip.
 
 Start with the Christmas visit and building control return, then use **Add task** for a rough idea of your own. The 25 prototype examples live in the test fixtures. Use **Pilot feedback** to review suggestion corrections or record a missed capture, forgotten visit or priority that felt wrong.
 
+Dropping a task keeps it in the list with its history. To remove an open, achieved or dropped task, open its **Overview**, select **Delete task**, then confirm. Deletion removes its steps, attachments and history from the live app. Existing database backups retain their snapshots.
+
 ### Suggestions and privacy
 
-The local launcher starts with AI off by default. To enable hosted suggestions, supply `SPRING_AI_OPENAI_API_KEY` through your environment and start with `FMY_CHAT=openai ./run-local.sh`. Set `FMY_MODEL` to select a model available to that account. The server sends eligible context for the latest queued revision of each open task. Refresh the task to see its saved suggestion. A failed suggestion has a retry action.
+The local launcher starts with AI off by default. To enable hosted suggestions, supply `SPRING_AI_OPENAI_API_KEY` through your environment and start with `FMY_CHAT=openai ./run-local.sh`. Set `FMY_MODEL` to select a model available to that account. The server sends eligible context for the latest queued revision of each open task. Refresh the task to see its suggested question and possible answers. Accept the question to choose an answer or write your own. The answer appears next to its question in Steps. When you agree to a proposed plan, choose whether you need help starting it or can take it from there. Use **I need help first…** to explain a missing prerequisite. The goal stays open. A failed suggestion has a retry action.
 
 Task goals, action text, owners, deadlines, public notes and selected document excerpts can enter model context. Each note, decision and excerpt offers a privacy choice. Original PDFs, unselected PDF text, review feedback and history stay local. Pattern screening removes recognisable credentials from eligible fields. Use the privacy choice for sensitive text.
+
+When a suggested step can be answered with public information, choose **Research this step**. Review or edit the search question, then start the search. The configured OpenAI model uses Responses API background web search. You can cancel while waiting, review sourced results, and choose one to record your answer. Completing or replacing the step retires its search.
 
 ### Durable state and recovery
 
@@ -20,7 +24,7 @@ Spring Boot serves the Codename One browser bundle and a HAL-FORMS API at `/api`
 
 The list orders due handoffs first, actionable tasks next, future or undated handoffs after those, and closed goals last. Within a group it uses the earliest applicable date and then the durable task ID. An unscheduled actionable task appears on today’s calendar as a suggestion. Dates follow Europe/London.
 
-The running app creates a consistent daily SQLite snapshot at `.local/backups/` and checks hourly for a new day. For a second storage device, set `FMY_BACKUPS` to its mounted directory before startup. To inspect a restore without disturbing the original, copy a snapshot to a fresh directory and launch the jar with `FMY_DB` pointing at that copy, `FMY_PASSWORD` set, `FMY_BACKUPS` pointing at a fresh backup directory, `FMY_SECURE_COOKIE=false` and a different `SERVER_PORT`.
+The running app creates a consistent daily SQLite snapshot at `.local/backups/` and checks hourly for a new day. For a second storage device, set `FMY_BACKUPS` to its mounted directory before startup. To inspect a restore without disturbing the original, copy a snapshot to a fresh directory and launch the jar with `FMY_DB` pointing at that copy, `FMY_BACKUPS` pointing at a fresh backup directory, `FMY_SECURE_COOKIE=false` and a different `SERVER_PORT`.
 
 ### Verification
 

@@ -19,7 +19,7 @@ class Review {
   @GetMapping(produces = "text/html")
   @ResponseBody
   String page(CsrfToken csrf) {
-    var html = PilotPage.start("Pilot feedback", true);
+    var html = PilotPage.start("Pilot feedback");
     html.append("<h1>Pilot feedback</h1><form method=post>");
     html.append(hidden(csrf.getParameterName(), csrf.getToken()))
         .append(hidden("key", UUID.randomUUID()));
