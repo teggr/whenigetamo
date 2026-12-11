@@ -175,6 +175,7 @@ public class Api {
         if (researchState.equals("failed")) next = "Research needs attention";
         if (researchState.equals("empty")) next = "No sourced results · Refine search";
       }
+      task.put("suggestionPending", ai && !closed && "queued".equals(p.get("status")));
       task.put("researchState", researchState);
       task.put("next", next);
       task.put("handoffs", waits);

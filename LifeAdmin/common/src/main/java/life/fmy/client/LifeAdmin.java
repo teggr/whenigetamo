@@ -248,13 +248,13 @@ public class LifeAdmin extends Lifecycle {
     body.add(foot);
     adapt(f, this::home);
     f.show();
-    if (!waitingSearches(feed).isEmpty()) {
-      pollSearch(
+    if (!pendingUpdates(feed).isEmpty()) {
+      pollUpdates(
           f,
           () -> {
             Map latest = request(tasksUrl, null, null, null);
             if (latest == null || Display.getInstance().getCurrent() != f) return true;
-            if (waitingSearches(feed).equals(waitingSearches(latest))) return false;
+            if (pendingUpdates(feed).equals(pendingUpdates(latest))) return false;
             feed = latest;
             home();
             return true;
@@ -262,23 +262,31 @@ public class LifeAdmin extends Lifecycle {
     }
   }
 
-  private static java.util.List<String> waitingSearches(Map list) {
+  private static java.util.List<String> pendingUpdates(Map list) {
     java.util.List<String> ids = new ArrayList<>();
-    for (Map row : rows(map(list, "_embedded"), "tasks"))
-      if ("waiting".equals(str(row, "researchState"))) ids.add(str(row, "id"));
+    for (Map row : rows(map(list, "_embedded"), "tasks")) {
+      if ("waiting".equals(str(row, "researchState"))) ids.add("research-" + str(row, "id"));
+      if ("true".equalsIgnoreCase(str(row, "suggestionPending"))) ids.add("suggestion-" + str(row, "id"));
+    }
     return ids;
   }
 
-  private interface SearchRefresh {
+  private static boolean suggestionPending(Map task) {
+    return "true".equalsIgnoreCase(str(task, "aiEnabled"))
+        && "open".equals(str(task, "state"))
+        && "queued".equals(str(map(task, "suggestion"), "status"));
+  }
+
+  private interface PendingRefresh {
     boolean finished();
   }
 
-  private static void pollSearch(Form form, SearchRefresh refresh) {
+  private static void pollUpdates(Form form, PendingRefresh refresh) {
     new com.codename1.ui.util.UITimer(
             () -> {
               if (Display.getInstance().getCurrent() == form
                   && !refresh.finished()
-                  && Display.getInstance().getCurrent() == form) pollSearch(form, refresh);
+                  && Display.getInstance().getCurrent() == form) pollUpdates(form, refresh);
             })
         .schedule(3500, false, form);
   }
@@ -585,13 +593,17 @@ public class LifeAdmin extends Lifecycle {
     body.add(footer);
     adapt(f, () -> detail(task));
     f.show();
-    if ("waiting".equals(str(map(task, "stepSearch"), "status"))) {
-      pollSearch(
+    boolean waiting = "waiting".equals(str(map(task, "stepSearch"), "status"));
+    boolean pending = suggestionPending(task);
+    if (waiting || pending) {
+      pollUpdates(
           f,
           () -> {
             Map fresh = request(href(task, "self"), null, null, null);
             if (fresh == null) return true;
-            if ("waiting".equals(str(map(fresh, "stepSearch"), "status"))) return false;
+            if (waiting == "waiting".equals(str(map(fresh, "stepSearch"), "status"))
+                && pending == suggestionPending(fresh)
+                && str(task, "revision").equals(str(fresh, "revision"))) return false;
             if (Display.getInstance().getCurrent() == f) detail(fresh);
             return true;
           });
@@ -853,7 +865,7 @@ public class LifeAdmin extends Lifecycle {
             prompt.add(completion ? spaced(finishStep, decide) : spaced(decide, finishStep));
           }
         } else prompt.add(bar(action(task, "action", "Add an action", true)));
-        if ("true".equalsIgnoreCase(str(task, "aiEnabled")) && "queued".equals(str(p, "status")))
+        if (suggestionPending(task))
           prompt.add(label("Suggestion pending", 13, false, false, MUTED));
         if (forms.containsKey("retry"))
           prompt.add(bar(action(task, "retry", "Retry suggestion", false)));
