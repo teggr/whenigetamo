@@ -1,0 +1,20 @@
+{
+    "configurations": [
+        {
+            "type": "java",
+            "name": "Pilot",
+            "request": "launch",
+            "mainClass": "life.fmy.Pilot"
+        },
+        {
+            "type": "java",
+            "name": "Spring Boot-Pilot<life.fmy-pilot>",
+            "request": "launch",
+            "cwd": "${workspaceFolder}",
+            "mainClass": "life.fmy.Pilot",
+            "projectName": "life.fmy-pilot",
+            "args": "",
+            "envFile": "${workspaceFolder}/.env"
+        }
+    ]
+}
