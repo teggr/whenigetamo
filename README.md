@@ -4,7 +4,7 @@ See [DESIGN.md](DESIGN.md) for the app’s visual and interaction conventions an
 
 ## Run the local pilot
 
-Run `life.fmy.Pilot` from your IDE with the repository root as the working directory, or use Maven with JDK 17 or newer.
+Run `life.fmy.Pilot` from your IDE with the repository root as the working directory, or use Maven with JDK 25 or newer.
 
 ```sh
 mvn spring-boot:run
